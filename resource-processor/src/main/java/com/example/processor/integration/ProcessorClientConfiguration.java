@@ -17,11 +17,13 @@ public class ProcessorClientConfiguration {
     @Bean
     @LoadBalanced
     RestClient.Builder processorRestClientBuilder(@Value("${communication.http.connect-timeout:2000}") int connectTimeout,
-                                                  @Value("${communication.http.read-timeout:5000}") int readTimeout) {
+                                                  @Value("${communication.http.read-timeout:5000}") int readTimeout,
+                                                  @org.springframework.beans.factory.annotation.Qualifier("serviceAuthenticationInterceptor")
+                                                  org.springframework.http.client.ClientHttpRequestInterceptor authentication) {
         var requests = new SimpleClientHttpRequestFactory();
         requests.setConnectTimeout(connectTimeout);
         requests.setReadTimeout(readTimeout);
-        return RestClient.builder().requestFactory(requests).requestInterceptor((request, body, execution) -> {
+        return RestClient.builder().requestFactory(requests).requestInterceptor(authentication).requestInterceptor((request, body, execution) -> {
             request.getHeaders().set(TraceContext.HEADER,
                     TraceContext.currentOrCreate());
             try {
@@ -48,6 +50,7 @@ public class ProcessorClientConfiguration {
 
     public static boolean isTransient(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (com.example.processor.security.ServiceAuthenticationConfiguration.isTransientProviderFailure(cause)) return true;
             if (cause instanceof com.example.processor.messaging.ResourceProcessedPublicationException) return true;
             if (cause instanceof ResourceAccessException) return true;
             if (cause instanceof RestClientResponseException response)

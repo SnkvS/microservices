@@ -48,6 +48,7 @@ public class ResourceMessagingConfiguration {
 
     static boolean isTransientPromotionFailure(Throwable failure) {
         for (Throwable cause=failure;cause!=null;cause=cause.getCause()) {
+            if (com.example.resource.security.ServiceAuthenticationConfiguration.isTransientProviderFailure(cause)) return true;
             if (cause instanceof software.amazon.awssdk.core.exception.SdkClientException
                     || cause instanceof org.springframework.dao.TransientDataAccessException) return true;
             if (cause instanceof software.amazon.awssdk.awscore.exception.AwsServiceException response)

@@ -25,6 +25,7 @@ import static org.mockito.Mockito.*;
         "eureka.client.enabled=false", "spring.main.keep-alive=false",
         "spring.rabbitmq.listener.simple.auto-startup=false", "resource.service.url=http://not-registered",
         "communication.http.initial-delay=1", "communication.http.max-delay=2"})
+@org.springframework.context.annotation.Import(com.example.processor.support.TestServiceAuthentication.class)
 class ProcessorDiscoveryRetryTest {
 
     @Autowired ResourceClient resources;

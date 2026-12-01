@@ -31,7 +31,11 @@ class ResourceProcessorApplicationTest {
             assertThat(health.body()).contains("\"status\":\"UP\"");
             var otherEndpoint = client.send(HttpRequest.newBuilder(URI.create(base + "/actuator/env")).build(),
                     HttpResponse.BodyHandlers.ofString());
-            assertThat(otherEndpoint.statusCode()).isEqualTo(404);
+            // Authentication now runs before endpoint existence is disclosed.
+            assertThat(otherEndpoint.statusCode()).isEqualTo(401);
+            assertThat(context.getBean(org.springframework.boot.actuate.endpoint.web.WebEndpointsSupplier.class)
+                    .getEndpoints().stream().map(endpoint -> endpoint.getEndpointId().toString()))
+                    .doesNotContain("env");
             assertThat(context.getBean(Mp3MetadataExtractor.class)).isNotNull();
         }
     }

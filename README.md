@@ -152,3 +152,9 @@ Run ./scripts/test.ps1 -Suite All for all automated categories, and ./scripts/ve
 The Compose stack includes persistent Elasticsearch logs collected by Fluent Bit, Prometheus metrics and provisioned Grafana dashboards. Upload responses return `X-Trace-ID`, propagated through downstream HTTP calls and both RabbitMQ events. Open Grafana at http://localhost:3000 (development defaults `admin` / `monitoring`) to inspect JVM/Gateway metrics or find all upload logs by trace ID.
 
 Run `./scripts/verify-module-7.ps1` for an isolated live check. See [Module 7 verification](docs/module-7-verification.md) for configuration, test commands, persistence and tracing details.
+
+## Module 8: API security
+
+Keycloak issues JWT access tokens with ADMIN (GET/POST/DELETE) or USER (GET only). Gateway and every business HTTP service validate issuer, RS256 signature, time and audience; Resource/Processor use their own client credentials for asynchronous downstream calls. Missing/invalid tokens return 401 and insufficient roles return 403. Health and Prometheus remain public operational GETs.
+
+Start with `docker compose up --build -d --scale song-service=2`. Keycloak is at http://localhost:8085; business requests now require a Bearer access token. See [Module 8 verification](docs/module-8-verification.md) for token commands, human PKCE login, local credentials, persistence and addressing. Run `./scripts/test.ps1 -Suite All` and `./scripts/verify-module-8.ps1`. Scope excludes the optional application UI.

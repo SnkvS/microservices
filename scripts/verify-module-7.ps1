@@ -1,6 +1,7 @@
 param([switch]$SkipBuild)
 $ErrorActionPreference='Stop'
 $repository=Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'oauth.ps1')
 $project='microservices-monitoring-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
 $composeArgs=@('compose','-p',$project,'-f',(Join-Path $repository 'compose.testing.yaml'),'-f',(Join-Path $repository 'compose.monitoring-testing.yaml'))
 $work=Join-Path $repository "output/module-7/$project"
@@ -37,7 +38,8 @@ function PromQuery([string]$Expression) {
     return $response.data.result
 }
 function Upload([string]$Trace) {
-    $headers=if($Trace) {@{'X-Trace-ID'=$Trace}} else {@{}}
+    $headers=Get-ApiAuthorizationHeader @gatewayOAuth
+    if($Trace) {$headers['X-Trace-ID']=$Trace}
     $response=Invoke-WebRequest "$gateway/resources" -Method Post -Headers $headers -ContentType audio/mpeg -InFile $recording -TimeoutSec 60
     $id=[long](($response.Content | ConvertFrom-Json).id)
     $ids.Add($id)
@@ -49,13 +51,22 @@ function Upload([string]$Trace) {
     Await "recording $id completes promotion with trace $returned" {
         $row=Compose @('exec','-T','resource-db','psql','-U','resources','-d','resources','-At','-c',"SELECT state || ':' || (cleanup_source_key IS NULL)::text FROM resources WHERE id=$id")
         if(($row | Out-String).Trim() -ne 'PERMANENT:true') { throw 'Promotion incomplete' }
-        $song=Invoke-RestMethod "$gateway/songs/$id" -TimeoutSec 10
+        $song=Invoke-RestMethod "$gateway/songs/$id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10
         if([long]$song.id -ne $id) { throw 'Missing song metadata' }
     }
     $download=Join-Path $work "download-$id.mp3"
-    Invoke-WebRequest "$gateway/resources/$id" -OutFile $download -TimeoutSec 30
+    Invoke-WebRequest "$gateway/resources/$id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -OutFile $download -TimeoutSec 30
     if((Get-FileHash $download -Algorithm SHA256).Hash -ne $recordingHash) { throw 'Download bytes changed' }
     return $returned
+}
+function TraceRecordCounts($Result) {
+    if($Result.hits.total.value -ne @($Result.hits.hits).Count){throw 'Trace result is truncated'}
+    $counts=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+    foreach($source in $Result.hits.hits._source) {
+        $key=@($source.'@timestamp',$source.service,$source.logger_name,$source.thread_name,$source.message,$source.traceId) | ConvertTo-Json -Compress
+        if($counts.ContainsKey($key)){$counts[$key]++}else{$counts[$key]=1}
+    }
+    return $counts
 }
 function AssertTrace([string]$Trace) {
     Await "one trace finds Gateway, Resource, Processor, Song and Storage logs: $Trace" {
@@ -79,11 +90,12 @@ try {
     if(!$SkipBuild) { $up+='--build' }
     Compose $up | Out-Host
     $gateway="http://127.0.0.1:$(Port 'api-gateway' 8082)"
+    $gatewayOAuth=@{TokenUri="http://127.0.0.1:$(Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/token";ClientId='api-admin';ClientSecret='testing-api-admin-secret'}
     $elastic="http://127.0.0.1:$(Port 'elasticsearch' 9200)"
     $prometheus="http://127.0.0.1:$(Port 'prometheus' 9090)"
     $grafana="http://127.0.0.1:$(Port 'grafana' 3000)"
     $grafanaHeaders=@{Authorization='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('verification:module7-verification'))}
-    Await 'Gateway routes to the seeded Storage catalog' { $catalog=Invoke-RestMethod "$gateway/storages" -TimeoutSec 10; if($catalog.Count -lt 2) { throw 'Catalog unavailable' } }
+    Await 'Gateway routes to the seeded Storage catalog' { $catalog=Invoke-RestMethod "$gateway/storages" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10; if($catalog.Count -lt 2) { throw 'Catalog unavailable' } }
     Await 'all six services and both Song replicas expose real Prometheus targets' {
         $targets=(Invoke-RestMethod "$prometheus/api/v1/targets" -TimeoutSec 10).data.activeTargets
         $healthy=@($targets | Where-Object health -eq 'up')
@@ -93,7 +105,7 @@ try {
         if(@(PromQuery 'sum by(job) (jvm_memory_used_bytes)').Count -ne 6 -or @(PromQuery 'jvm_threads_live_threads').Count -lt 7) { throw 'Missing JVM series' }
     }
     Await 'Gateway exposes request counts and latency histogram buckets' {
-        $metrics=(Invoke-WebRequest "$gateway/actuator/prometheus" -TimeoutSec 10).Content
+        $metrics=(Invoke-WebRequest "$gateway/actuator/prometheus" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10).Content
         if($metrics -notmatch 'spring_cloud_gateway_requests_seconds_count' -or $metrics -notmatch 'spring_cloud_gateway_requests_seconds_bucket') { throw 'Gateway metrics missing' }
         if(@(PromQuery 'spring_cloud_gateway_requests_seconds_count').Count -eq 0) { throw 'Gateway not scraped' }
     }
@@ -129,6 +141,7 @@ try {
         if($result.results.A.error -or !$result.results.A.frames -or $result.results.A.frames[0].data.values[1][0] -le 0) { throw 'Grafana metrics query has no positive value' }
     }
     $http=[Net.Http.HttpClient]::new()
+    $http.DefaultRequestHeaders.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',(Get-ApiAccessToken @gatewayOAuth))
     $http.Timeout=[TimeSpan]::FromSeconds(30)
     $parallel=@()
     try {
@@ -151,13 +164,15 @@ try {
             if('api-gateway' -notin $found -or 'storage-service' -notin $found) { throw 'Concurrent trace not propagated' }
         }
     }
-    $knownCount=(Search $known).hits.total.value
+    $knownSnapshot=Search $known
+    $knownSnapshot | ConvertTo-Json -Depth 30 | Set-Content (Join-Path $work 'before-recovery-trace.json')
+    $knownRecords=TraceRecordCounts $knownSnapshot
     Compose @('stop','fluent-bit','elasticsearch') | Out-Host
     $offline=Upload ('offline-'+[Guid]::NewGuid().ToString('N'))
     $checks.Add('recording lifecycle and exact bytes succeed with collector and log storage stopped')
     # Force actual Logback size rollover while the collector cannot read new records.
     foreach($i in 1..250) {
-        Invoke-RestMethod "$gateway/storages" -Headers @{'X-Trace-ID'="rollover-$i"} -TimeoutSec 10 | Out-Null
+        Invoke-RestMethod "$gateway/storages" -Headers @{Authorization='Bearer '+(Get-ApiAccessToken @gatewayOAuth);'X-Trace-ID'="rollover-$i"} -TimeoutSec 10 | Out-Null
     }
     $archives=Compose @('exec','-T','api-gateway','sh','-c','ls /var/log/services/api-gateway/*.json.*')
     $archives | Set-Content (Join-Path $work 'rolled-files.txt')
@@ -175,14 +190,21 @@ try {
     $checks.Add('indexed trace persists after Elasticsearch container replacement on the same volume')
     AssertTrace $offline
     $checks.Add('collector recovers stored offsets and catches up logs written during outage')
+    # Preserve each consumed event's multiplicity. Distinct events still pending
+    # index refresh at the baseline are allowed to arrive after recovery.
     # The same inode must retain its offset when renamed and rediscovered.
     Await 'rotation recovery indexes one upload boundary and does not replay consumed records' {
-        if((Search $known).hits.total.value -ne $knownCount) { throw 'Previously consumed trace records were replayed' }
+        $recovered=TraceRecordCounts (Search $known)
+        foreach($key in $knownRecords.Keys) {
+            if(!$recovered.ContainsKey($key) -or $recovered[$key] -ne $knownRecords[$key]) {
+                throw 'Previously consumed trace records are missing or were replayed'
+            }
+        }
         $boundaries=@((Search $offline).hits.hits._source | Where-Object { $_.service -eq 'api-gateway' -and $_.message -like 'Gateway HTTP POST /resources status=*' })
         if($boundaries.Count -ne 1) { throw "Expected one offline upload boundary, found $($boundaries.Count)" }
     }
 
-    foreach($id in $ids) { Invoke-RestMethod "$gateway/resources?id=$id" -Method Delete -TimeoutSec 30 | Out-Null }
+    foreach($id in $ids) { Invoke-RestMethod "$gateway/resources?id=$id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Delete -TimeoutSec 30 | Out-Null }
     @{project=$project;completedUtc=[DateTime]::UtcNow.ToString('o');checks=@($checks);traceIds=@($traceIds);parallelTraceIds=@($parallel.Trace);recordingSha256=$recordingHash} | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $work 'results.json')
     Write-Host "Module 7 verification passed. Evidence: $work"
 }

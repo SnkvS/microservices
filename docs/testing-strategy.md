@@ -139,3 +139,11 @@ E2E adds Storage CRUD/CSV boundaries. scripts/verify-module-6.ps1 supplies DB/S3
 ## Module 7 monitoring coverage
 
 Scoped HTTP/listener tests cover trace generation, header validation, MDC restoration and both message hops without changing JSON contracts. Gateway tests exercise 64 concurrent reactive requests, pre-existing MDC values and real Prometheus export using explicit test observability. HTTP client tests use the configured RestClient builders. `scripts/verify-module-7.ps1` checks real Elasticsearch/Grafana queries, all Prometheus jobs/replicas, known/generated upload traces, concurrent request isolation and log persistence/catch-up across collector/store outages. Its recorded assertions are distinct from Maven case counts.
+
+## Module 8 security coverage
+
+JWT tests in Gateway and four servlet applications exercise actual decoders against a locally served RSA JWKS. Role tests distinguish absent/invalid tokens (401) from valid tokens without sufficient authority (403), include malformed role claims, prove statelessness, and preserve limited public health/metrics GETs. Storage and Gateway additionally cover issuer/audience/signature/time/unsigned-token rejection. Production validation properties supply the audience and algorithm under test.
+
+Resource/Processor real HTTP tests prove service credentials alongside tracing, independence from caller Authorization, caching, expiry renewal, invalid-token eviction, bounded token transport and fail-closed behavior. Discovery/routing tests use explicit test-only OAuth fixtures to retain their focused transport assertions; they do not disable production security. Song provider contracts use the production chain with an ADMIN test identity; dedicated JWT tests and real-provider E2E cover authentication separately.
+
+The original full-stack scenarios now obtain real Keycloak ADMIN tokens. Nine additional Cucumber examples verify missing/invalid/unassigned/USER/ADMIN access and unchanged Storage state after denials. The Module 8 live runner covers direct backends, human PKCE logins, original recording bytes, asynchronous service authentication and monitoring. [Module 8 instructions](module-8-verification.md) explain execution and evidence boundaries.

@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'oauth.ps1')
 $project = 'microservices-fault-tolerance-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $composeArgs = @('compose', '-p', $project, '-f', (Join-Path $repository 'compose.testing.yaml'))
 $override = if ($Mode -eq 'Docker') { 'compose.fault-tolerance-testing.yaml' } else { 'compose.local-testing.yaml' }
@@ -118,14 +119,14 @@ function Get-ResourceLogs {
 }
 function Wait-Resource {
     Wait-Until 'Resource route is available' {
-        $response = Invoke-WebRequest "$gatewayUrl/resources/999999999" -SkipHttpErrorCheck -TimeoutSec 10
+        $response = Invoke-WebRequest "$gatewayUrl/resources/999999999" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -SkipHttpErrorCheck -TimeoutSec 10
         if ([int]$response.StatusCode -ne 404 -or ($response.Content | ConvertFrom-Json).errorMessage -notlike 'Resource with ID=*') {
             throw 'Resource route is not ready'
         }
     } 180
 }
 function Upload-Recording {
-    $created = Invoke-RestMethod "$gatewayUrl/resources" -Method Post -ContentType 'audio/mpeg' -InFile $recording -TimeoutSec 30
+    $created = Invoke-RestMethod "$gatewayUrl/resources" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Post -ContentType 'audio/mpeg' -InFile $recording -TimeoutSec 30
     $id = [long]$created.id
     if ($id -le 0) { throw 'Upload did not return a positive ID' }
     return $id
@@ -139,19 +140,19 @@ function Complete-Recording([long]$Id, $Source) {
     Assert-Object $row.storage_bucket $row.object_key
     Assert-MissingObject $Source.storage_bucket $Source.object_key
     Wait-Until "recording $Id has matching song metadata" {
-        $song = Invoke-RestMethod "$gatewayUrl/songs/$Id" -TimeoutSec 10
+        $song = Invoke-RestMethod "$gatewayUrl/songs/$Id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10
         if ($song.id -ne $Id -or $song.name -ne 'Test Title' -or $song.artist -ne 'Test Artist' -or
             $song.album -ne 'Test Album' -or $song.duration -ne '00:07' -or $song.year -ne '2025') { throw 'Metadata differs' }
     }
     $download = Join-Path $work "download-$Id.mp3"
-    Invoke-WebRequest "$gatewayUrl/resources/$Id" -OutFile $download -TimeoutSec 15
+    Invoke-WebRequest "$gatewayUrl/resources/$Id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -OutFile $download -TimeoutSec 15
     if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $recordingHash) { throw 'Downloaded bytes differ' }
 }
 function Delete-Recording([long]$Id) {
-    $deleted = Invoke-RestMethod "$gatewayUrl/resources?id=$Id" -Method Delete -TimeoutSec 30
+    $deleted = Invoke-RestMethod "$gatewayUrl/resources?id=$Id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Delete -TimeoutSec 30
     if (@($deleted.ids).Count -ne 1 -or $deleted.ids[0] -ne $Id) { throw 'Resource deletion failed' }
     if (Get-Recording $Id) { throw 'Deleted Resource row still exists' }
-    $song = Invoke-WebRequest "$gatewayUrl/songs/$Id" -SkipHttpErrorCheck -TimeoutSec 10
+    $song = Invoke-WebRequest "$gatewayUrl/songs/$Id" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -SkipHttpErrorCheck -TimeoutSec 10
     if ([int]$song.StatusCode -ne 404) { throw 'Deleted metadata still exists' }
 }
 function Get-PromotionQueue {
@@ -167,13 +168,17 @@ try {
         Invoke-Compose @('up','-d','--build','--wait','--wait-timeout','240') | Out-Host
         $gatewayPort = Get-Port 'api-gateway' 8082
     } else {
-        Invoke-Compose @('up','-d','--wait','--wait-timeout','180','resource-db','song-db','storage-db','rabbitmq','localstack') | Out-Host
+        Invoke-Compose @('up','-d','--wait','--wait-timeout','180','resource-db','song-db','storage-db','rabbitmq','localstack','keycloak') | Out-Host
         foreach ($module in @('eureka-server','storage-service','song-service','resource-service','resource-processor','api-gateway')) {
             Invoke-Maven $module @('-Dmaven.test.skip=true','package')
         }
         $registryPort = Get-FreePort
         $gatewayPort = Get-FreePort
         $common = @{
+            JWT_ISSUER_URI = 'http://keycloak:8080/realms/microservices'
+            JWT_JWK_SET_URI = "http://127.0.0.1:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/certs"
+            OAUTH_TOKEN_URI = "http://127.0.0.1:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/token"
+
             EUREKA_SERVER_URL = "http://127.0.0.1:$registryPort/eureka/"; EUREKA_PREFER_IP_ADDRESS = 'true'
             EUREKA_INSTANCE_IP_ADDRESS = '127.0.0.1'
             RESOURCE_DB_URL = "jdbc:postgresql://localhost:$(Get-Port 'resource-db' 5432)/resources"
@@ -201,32 +206,36 @@ try {
         foreach ($entry in @(@('storage-service','STORAGE_SERVICE_PORT'),@('song-service','SONG_SERVICE_PORT'),
                 @('resource-service','RESOURCE_SERVICE_PORT'),@('resource-processor','PROCESSOR_PORT'),@('api-gateway','GATEWAY_PORT'))) {
             $environment = $common.Clone()
+            if($entry[0] -eq 'resource-service') {$environment['OAUTH_CLIENT_SECRET']='testing-resource-secret'}
+            if($entry[0] -eq 'resource-processor') {$environment['OAUTH_CLIENT_SECRET']='testing-processor-secret'}
+
             $environment[$entry[1]] = if ($entry[0] -eq 'api-gateway') { $gatewayPort } else { Get-FreePort }
             $localServices[$entry[0]] = @{ Environment=$environment; Process=(Start-Java $entry[0] $environment) }
         }
     }
     $gatewayUrl = "http://127.0.0.1:$gatewayPort"
+    $gatewayOAuth=@{TokenUri="http://127.0.0.1:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/token";ClientId='api-admin';ClientSecret='testing-api-admin-secret'}
     $managementUrl = "http://127.0.0.1:$(Get-Port 'rabbitmq' 15672)"
     $brokerHeaders = @{ Authorization='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('resources:resources')) }
     Wait-Resource
     Wait-Until 'Storage seeds are routed through Gateway' {
-        $definitions = Invoke-RestMethod "$gatewayUrl/storages" -TimeoutSec 10
+        $definitions = Invoke-RestMethod "$gatewayUrl/storages" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10
         if (@($definitions | Where-Object storageType -eq 'STAGING').Count -ne 1 -or
             @($definitions | Where-Object storageType -eq 'PERMANENT').Count -ne 1) { throw 'Missing default definitions' }
     } 180
-    $definitions = Invoke-RestMethod "$gatewayUrl/storages" -TimeoutSec 10
+    $definitions = Invoke-RestMethod "$gatewayUrl/storages" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10
     $seedId = ($definitions | Where-Object storageType -eq 'STAGING').id
     $customBucket = 'module6-extra-'+[Guid]::NewGuid().ToString('N')
     Invoke-Compose @('exec','-T','localstack','awslocal','s3api','create-bucket','--bucket',$customBucket) | Out-Null
-    $extra = Invoke-RestMethod "$gatewayUrl/storages" -Method Post -ContentType 'application/json' -Body (
+    $extra = Invoke-RestMethod "$gatewayUrl/storages" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Post -ContentType 'application/json' -Body (
         @{storageType='STAGING';bucket=$customBucket;path='/custom/'} | ConvertTo-Json)
     if ($extra.id -le $seedId) { throw 'Additional definition did not receive a later ID' }
     $accepted = (@('9223372036854775807')*10) -join ','
     $rejected = $accepted.Substring(1)+',9'
     if ($accepted.Length -ne 199 -or $rejected.Length -ne 200) { throw 'CSV fixtures are invalid' }
-    $empty = Invoke-RestMethod "$gatewayUrl/storages?id=$accepted" -Method Delete -TimeoutSec 10
+    $empty = Invoke-RestMethod "$gatewayUrl/storages?id=$accepted" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Delete -TimeoutSec 10
     if ($empty.Count -ne 0) { throw 'Missing IDs were not ignored' }
-    $bad = Invoke-WebRequest "$gatewayUrl/storages?id=$rejected" -Method Delete -SkipHttpErrorCheck -TimeoutSec 10
+    $bad = Invoke-WebRequest "$gatewayUrl/storages?id=$rejected" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Delete -SkipHttpErrorCheck -TimeoutSec 10
     if ([int]$bad.StatusCode -ne 400) { throw '200 character CSV was accepted' }
     $checks.Add('Storage CRUD, additional entries and strict CSV boundary')
 
@@ -280,9 +289,9 @@ try {
 
     Start-OwnedApplication 'storage-service'
     Wait-Until 'Storage recovers through Gateway' {
-        if ((Invoke-RestMethod "$gatewayUrl/storages" -TimeoutSec 10).Count -lt 3) { throw 'Catalog not ready' }
+        if ((Invoke-RestMethod "$gatewayUrl/storages" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10).Count -lt 3) { throw 'Catalog not ready' }
     }
-    $deleted = Invoke-RestMethod "$gatewayUrl/storages?id=$seedId,$seedId,9223372036854775807" -Method Delete
+    $deleted = Invoke-RestMethod "$gatewayUrl/storages?id=$seedId,$seedId,9223372036854775807" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -Method Delete
     if ($deleted.Count -ne 1 -or $deleted[0] -ne $seedId) { throw 'Storage deletion response differs' }
     Stop-OwnedApplication 'resource-processor'
     $probes = [System.Collections.Generic.List[long]]::new()

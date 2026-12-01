@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'oauth.ps1')
 $project = 'microservices-discovery-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $composeArgs = @('compose', '-p', $project, '-f', (Join-Path $repository 'compose.testing.yaml'))
 $override = if ($Mode -eq 'Docker') { 'compose.discovery-testing.yaml' } else { 'compose.local-testing.yaml' }
@@ -46,7 +47,15 @@ function Get-FreePort {
 }
 
 function Invoke-Maven([string]$Module, [string[]]$Goals) {
-    & docker run --rm -v "${repository}:/workspace" `
+    $oauthArgs=@()
+    if($Module -eq 'e2e-tests') {
+        $oauthArgs=@('-e',"E2E_OAUTH_TOKEN_URI=http://host.docker.internal:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/token",
+            '-e','E2E_OAUTH_ADMIN_CLIENT_SECRET=testing-api-admin-secret',
+            '-e','E2E_OAUTH_USER_CLIENT_SECRET=testing-api-user-secret',
+            '-e','E2E_OAUTH_UNASSIGNED_CLIENT_SECRET=testing-api-unassigned-secret')
+    }
+
+    & docker run --rm @oauthArgs -v "${repository}:/workspace" `
         -v "${env:USERPROFILE}/.m2/repository:/root/.m2/repository" -w /workspace `
         maven:3.9-eclipse-temurin-17-alpine mvn -B -f "$Module/pom.xml" @Goals | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Maven failed for $Module" }
@@ -84,7 +93,7 @@ function Get-Instances([string]$Application) {
 }
 
 function Assert-Api([string]$Path, [int]$Status, [string]$Message) {
-    $response = Invoke-WebRequest "$gatewayUrl$Path" -SkipHttpErrorCheck -TimeoutSec 15
+    $response = Invoke-WebRequest "$gatewayUrl$Path" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -SkipHttpErrorCheck -TimeoutSec 15
     if ([int]$response.StatusCode -ne $Status) { throw "$Path returned $($response.StatusCode), expected $Status" }
     $body = $response.Content | ConvertFrom-Json
     if ($body.errorCode -cne "$Status" -or $body.errorMessage -cne $Message) {
@@ -116,13 +125,17 @@ try {
         $registryPort = Get-Port 'eureka-server' 8761
         $expectedSongs = 2
     } else {
-        Invoke-Compose @('up', '-d', '--wait', '--wait-timeout', '180', 'resource-db', 'song-db', 'storage-db', 'rabbitmq', 'localstack') | Out-Host
+        Invoke-Compose @('up', '-d', '--wait', '--wait-timeout', '180', 'resource-db', 'song-db', 'storage-db', 'rabbitmq', 'localstack', 'keycloak') | Out-Host
         foreach ($module in @('eureka-server', 'song-service', 'storage-service', 'resource-service', 'resource-processor', 'api-gateway')) {
             Invoke-Maven $module @('-Dmaven.test.skip=true', 'package')
         }
         $registryPort = Get-FreePort
         $gatewayPort = Get-FreePort
         $common = @{
+            JWT_ISSUER_URI = 'http://keycloak:8080/realms/microservices'
+            JWT_JWK_SET_URI = "http://127.0.0.1:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/certs"
+            OAUTH_TOKEN_URI = "http://127.0.0.1:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/token"
+
             EUREKA_SERVER_URL = "http://127.0.0.1:$registryPort/eureka/"
             EUREKA_PREFER_IP_ADDRESS = 'true'
             EUREKA_INSTANCE_IP_ADDRESS = '127.0.0.1'
@@ -154,6 +167,9 @@ try {
             @('resource-processor', 'PROCESSOR_PORT'), @('api-gateway', 'GATEWAY_PORT')
         )) {
             $environment = $common.Clone()
+            if($entry[0] -eq 'resource-service') {$environment['OAUTH_CLIENT_SECRET']='testing-resource-secret'}
+            if($entry[0] -eq 'resource-processor') {$environment['OAUTH_CLIENT_SECRET']='testing-processor-secret'}
+
             $environment[$entry[1]] = if ($entry[0] -eq 'api-gateway') { $gatewayPort } else { Get-FreePort }
             $started = Start-Java $entry[0] $environment
             if ($entry[0] -eq 'song-service') { $localSong = $started }
@@ -161,6 +177,7 @@ try {
         $expectedSongs = 1
     }
     $gatewayUrl = "http://127.0.0.1:$gatewayPort"
+    $gatewayOAuth=@{TokenUri="http://127.0.0.1:$(Get-Port 'keycloak' 8080)/realms/microservices/protocol/openid-connect/token";ClientId='api-admin';ClientSecret='testing-api-admin-secret'}
     $registryUrl = "http://127.0.0.1:$registryPort/eureka"
     Wait-Until "Eureka lists Gateway, Resource and $expectedSongs distinct Song instance(s)" {
         $songs = @(Get-Instances 'SONG-SERVICE')
@@ -178,7 +195,7 @@ try {
     }
     Assert-Api '/undefined-module-5-route' 404 'Route not found'
     $checks.Add('unknown Gateway route returns the friendly 404 envelope')
-    $health = Invoke-RestMethod "$gatewayUrl/actuator/health" -TimeoutSec 10
+    $health = Invoke-RestMethod "$gatewayUrl/actuator/health" -Headers (Get-ApiAuthorizationHeader @gatewayOAuth) -TimeoutSec 10
     if ($health.status -ne 'UP') { throw 'Gateway health is not UP' }
 
     if ($Mode -eq 'Docker') {

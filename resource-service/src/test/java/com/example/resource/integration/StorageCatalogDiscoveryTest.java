@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.*;
 @ActiveProfiles("catalog-test")
 @SpringBootTest(classes=StorageCatalogDiscoveryTest.Config.class,webEnvironment=SpringBootTest.WebEnvironment.NONE,
     properties={"eureka.client.enabled=false","spring.cloud.loadbalancer.retry.enabled=false","spring.cloud.loadbalancer.cache.enabled=false"})
+@org.springframework.context.annotation.Import(com.example.resource.support.TestServiceAuthentication.class)
 class StorageCatalogDiscoveryTest {
     @Configuration(proxyBeanMethods=false) @Profile("catalog-test")
     @EnableAutoConfiguration(exclude={DataSourceAutoConfiguration.class,RabbitAutoConfiguration.class})

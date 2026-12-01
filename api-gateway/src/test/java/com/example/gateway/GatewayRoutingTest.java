@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(classes = ApiGatewayApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"eureka.client.enabled=false", "spring.cloud.loadbalancer.cache.enabled=false"})
+@org.springframework.context.annotation.Import(com.example.gateway.security.GatewayTestAuthentication.class)
 class GatewayRoutingTest {
 
     private static final byte[] MP3 = new byte[]{'I', 'D', '3', 0, 1, (byte) 255, 42};
@@ -43,6 +44,12 @@ class GatewayRoutingTest {
 
     @Autowired
     private WebTestClient client;
+
+    @org.junit.jupiter.api.BeforeEach
+    void authenticateTransportChecks() {
+        client=client.mutate().defaultHeader("Authorization","Bearer test-admin-token").build();
+    }
+
 
     @DynamicPropertySource
     static void discoveredServices(DynamicPropertyRegistry properties) throws IOException {

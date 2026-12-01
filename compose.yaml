@@ -30,6 +30,32 @@ x-http-retry: &http-retry
   HTTP_READ_TIMEOUT: ${HTTP_READ_TIMEOUT:-5000}
 
 services:
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.8.2}
+    command: [ start-dev, --import-realm ]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-keycloak-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-keycloak-local-password}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8085}
+      KC_HEALTH_ENABLED: "true"
+      API_ADMIN_CLIENT_SECRET: ${API_ADMIN_CLIENT_SECRET:-api-admin-local-secret}
+      API_USER_CLIENT_SECRET: ${API_USER_CLIENT_SECRET:-api-user-local-secret}
+      API_UNASSIGNED_CLIENT_SECRET: ${API_UNASSIGNED_CLIENT_SECRET:-api-unassigned-local-secret}
+      RESOURCE_CLIENT_SECRET: ${RESOURCE_CLIENT_SECRET:-resource-service-local-secret}
+      PROCESSOR_CLIENT_SECRET: ${PROCESSOR_CLIENT_SECRET:-resource-processor-local-secret}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-admin-local-password}
+      APP_USER_PASSWORD: ${APP_USER_PASSWORD:-user-local-password}
+    ports: [ "127.0.0.1:${KEYCLOAK_PORT:-8085}:8080" ]
+    volumes:
+      - ./security/keycloak/microservices-realm.json:/opt/keycloak/data/import/microservices-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
   resource-db:
     image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
@@ -130,6 +156,8 @@ services:
     build: ./storage-service
     volumes: [ "application-logs:/var/log/services" ]
     environment:
+      JWT_ISSUER_URI: ${JWT_ISSUER_URI:-${KEYCLOAK_PUBLIC_URL:-http://localhost:8085}/realms/microservices}
+      JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/certs}
       LOGGING_FILE_NAME: /var/log/services/storage-service/$${HOSTNAME}.json
       <<: [ *discovery, *storage-locations ]
       STORAGE_DB_URL: ${STORAGE_DB_URL:-jdbc:postgresql://storage-db:5432/${STORAGE_DB_NAME:-storages}}
@@ -139,6 +167,7 @@ services:
       <<: *app-health
       test: [ CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8084/actuator/health" ]
     depends_on:
+      keycloak: { condition: service_healthy }
       storage-db: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
 
@@ -147,6 +176,8 @@ services:
     build: ./song-service
     volumes: [ "application-logs:/var/log/services" ]
     environment:
+      JWT_ISSUER_URI: ${JWT_ISSUER_URI:-${KEYCLOAK_PUBLIC_URL:-http://localhost:8085}/realms/microservices}
+      JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/certs}
       LOGGING_FILE_NAME: /var/log/services/song-service/$${HOSTNAME}.json
       <<: *discovery
       SONG_DB_URL: ${SONG_DB_URL:-jdbc:postgresql://song-db:5432/${SONG_DB_NAME:-songs}}
@@ -156,6 +187,7 @@ services:
       <<: *app-health
       test: [ CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8081/actuator/health" ]
     depends_on:
+      keycloak: { condition: service_healthy }
       song-db: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
 
@@ -163,6 +195,10 @@ services:
     build: ./resource-service
     volumes: [ "application-logs:/var/log/services" ]
     environment:
+      JWT_ISSUER_URI: ${JWT_ISSUER_URI:-${KEYCLOAK_PUBLIC_URL:-http://localhost:8085}/realms/microservices}
+      JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/certs}
+      OAUTH_TOKEN_URI: ${OAUTH_TOKEN_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/token}
+      OAUTH_CLIENT_SECRET: ${RESOURCE_CLIENT_SECRET:-resource-service-local-secret}
       LOGGING_FILE_NAME: /var/log/services/resource-service/$${HOSTNAME}.json
       <<: [ *discovery, *messaging, *http-retry, *storage-locations ]
       RESOURCE_DB_URL: ${RESOURCE_DB_URL:-jdbc:postgresql://resource-db:5432/${RESOURCE_DB_NAME:-resources}}
@@ -181,6 +217,7 @@ services:
       <<: *app-health
       test: [ CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health" ]
     depends_on:
+      keycloak: { condition: service_healthy }
       resource-db: { condition: service_healthy }
       localstack: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -191,6 +228,10 @@ services:
     build: ./resource-processor
     volumes: [ "application-logs:/var/log/services" ]
     environment:
+      JWT_ISSUER_URI: ${JWT_ISSUER_URI:-${KEYCLOAK_PUBLIC_URL:-http://localhost:8085}/realms/microservices}
+      JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/certs}
+      OAUTH_TOKEN_URI: ${OAUTH_TOKEN_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/token}
+      OAUTH_CLIENT_SECRET: ${PROCESSOR_CLIENT_SECRET:-resource-processor-local-secret}
       LOGGING_FILE_NAME: /var/log/services/resource-processor/$${HOSTNAME}.json
       <<: [ *discovery, *messaging, *http-retry ]
       RESOURCE_SERVICE_URL: ${RESOURCE_SERVICE_URL:-http://resource-service}
@@ -202,6 +243,7 @@ services:
       <<: *app-health
       test: [ CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8083/actuator/health" ]
     depends_on:
+      keycloak: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
       resource-service: { condition: service_healthy }
@@ -212,6 +254,8 @@ services:
     ports: [ "${GATEWAY_PORT:-8082}:8082" ]
     volumes: [ "application-logs:/var/log/services" ]
     environment:
+      JWT_ISSUER_URI: ${JWT_ISSUER_URI:-${KEYCLOAK_PUBLIC_URL:-http://localhost:8085}/realms/microservices}
+      JWT_JWK_SET_URI: ${JWT_JWK_SET_URI:-http://keycloak:8080/realms/microservices/protocol/openid-connect/certs}
       LOGGING_FILE_NAME: /var/log/services/api-gateway/$${HOSTNAME}.json
       <<: *discovery
       GATEWAY_CONNECT_TIMEOUT: ${GATEWAY_CONNECT_TIMEOUT:-2000}
@@ -220,6 +264,7 @@ services:
       <<: *app-health
       test: [ CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:8082/actuator/health" ]
     depends_on:
+      keycloak: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
       resource-service: { condition: service_healthy }
       song-service: { condition: service_healthy }
@@ -290,3 +335,4 @@ volumes:
   fluent-bit-state:
   prometheus-data:
   grafana-data:
+  keycloak-data:

@@ -1,5 +1,8 @@
 # Module 6: Storage and fault tolerance verification
 
+On the Module 8 branch, business API requests require a Bearer access token. See [Module 8 authentication instructions](module-8-verification.md) for client-credentials commands and human PKCE login. The automated verifier below obtains its own ADMIN token.
+
+
 Run from the repository root in PowerShell 7 with Docker Desktop running.
 
 ## Automated suites

@@ -119,7 +119,8 @@ public class ApiSteps {
     }
 
     private HttpResponse<byte[]> request(String method, String path, String contentType, byte[] payload) throws Exception {
-        var builder = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(Duration.ofSeconds(30));
+        var builder = HttpRequest.newBuilder(URI.create(baseUrl + path)).timeout(Duration.ofSeconds(30))
+                .header("Authorization","Bearer "+ApiAuthentication.token("admin"));
         if (contentType != null) builder.header("Content-Type", contentType);
         return http.send(builder.method(method, payload == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofByteArray(payload)).build(), HttpResponse.BodyHandlers.ofByteArray());
