@@ -1,0 +1,10 @@
+# Direct backend probes are loopback-only and belong to a disposable project.
+services:
+  storage-service:
+    ports: [ "127.0.0.1::8084" ]
+  resource-service:
+    ports: [ "127.0.0.1::8080" ]
+  song-service:
+    ports: [ "127.0.0.1::8081" ]
+  resource-processor:
+    ports: [ "127.0.0.1::8083" ]

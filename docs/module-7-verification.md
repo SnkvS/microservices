@@ -1,5 +1,8 @@
 # Module 7: Logging, metrics and tracing
 
+On the Module 8 branch, business API requests require a Bearer access token. See [Module 8 authentication instructions](module-8-verification.md) for client-credentials commands and human PKCE login. The automated verifier below obtains its own ADMIN token.
+
+
 This module branches from `feature/module-6-fault-tolerance` (PR #6). The Module 7 PR targets that branch; it does not merge or close the existing PR.
 
 ## Start the application and monitoring stack
@@ -31,10 +34,14 @@ Prometheus uses DNS discovery to scrape all six applications, including every So
 ## Upload and follow one trace
 
 ```powershell
+. ./scripts/oauth.ps1
+$headers=Get-ApiAuthorizationHeader -TokenUri http://localhost:8085/realms/microservices/protocol/openid-connect/token `
+  -ClientId api-admin -ClientSecret api-admin-local-secret
 $trace='upload-'+[Guid]::NewGuid().ToString('N')
+$headers['X-Trace-ID']=$trace
 $response=Invoke-WebRequest http://localhost:8082/resources `
   -Method Post -ContentType audio/mpeg `
-  -Headers @{'X-Trace-ID'=$trace} `
+  -Headers $headers `
   -InFile ./resource-service/src/test/resources/mp3/valid.mp3
 $response.Headers['X-Trace-ID']
 $response.Content

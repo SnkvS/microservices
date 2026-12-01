@@ -49,6 +49,20 @@ class ResourcePromotionMessagingIT {
         await().atMost(Duration.ofSeconds(10)).untilAsserted(()->verify(promotion,times(2)).promote(42));
         assertThat(rabbit.receive("resource.promotion.dlq",300)).isNull();
     }
+    @Test void retriesTokenTransportFailureThenAcknowledgesTheOriginalEvent() {
+        var failure=new org.springframework.security.oauth2.core.OAuth2AuthorizationException(
+            new org.springframework.security.oauth2.core.OAuth2Error("invalid_token_response"),
+            new org.springframework.web.client.ResourceAccessException("Token provider unavailable",new java.io.IOException("timeout")));
+        doThrow(failure).doNothing().when(promotion).promote(42);
+        send("{\"resourceId\":42}");
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(()->verify(promotion,times(2)).promote(42));
+        assertThat(rabbit.receive("resource.promotion.dlq",300)).isNull();
+    }
+    @Test void invalidServiceCredentialsAreDeadLetteredWithoutRetry() {
+        doThrow(new org.springframework.security.oauth2.core.OAuth2AuthorizationException(
+            new org.springframework.security.oauth2.core.OAuth2Error("invalid_client"))).when(promotion).promote(42);
+        send("{\"resourceId\":42}");awaitDeadLetter();verify(promotion,times(1)).promote(42);
+    }
     @Test void malformedMessageIsDeadLetteredWithoutCallingPromotion() {
         send("{\"resourceId\":\"42\"}"); awaitDeadLetter();
         verifyNoInteractions(promotion);

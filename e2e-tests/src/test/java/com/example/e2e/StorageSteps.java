@@ -16,7 +16,7 @@ public class StorageSteps {
     JsonNode deleted;
     String prefix;
     HttpResponse<String> request(String method,String path,String body) throws Exception {
-        var builder=HttpRequest.newBuilder(URI.create(base+path)).timeout(Duration.ofSeconds(15)).header("Content-Type","application/json");
+        var builder=HttpRequest.newBuilder(URI.create(base+path)).timeout(Duration.ofSeconds(15)).header("Content-Type","application/json").header("Authorization","Bearer "+ApiAuthentication.token("admin"));
         return http.send(builder.method(method,body==null ? HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(body)).build(),HttpResponse.BodyHandlers.ofString());
     }
     @Given("both default storage types are available")

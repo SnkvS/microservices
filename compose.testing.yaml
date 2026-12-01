@@ -6,6 +6,21 @@ x-storage-locations: &storage-locations
 
 # Standalone, disposable stack. Only the gateway is published, on a random port.
 services:
+  keycloak:
+    extends: { file: compose.yaml, service: keycloak }
+    ports: !override [ "127.0.0.1::8080" ]
+    environment:
+      KC_HOSTNAME: http://keycloak:8080
+      KC_BOOTSTRAP_ADMIN_USERNAME: testing-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: testing-admin-password
+      API_ADMIN_CLIENT_SECRET: testing-api-admin-secret
+      API_USER_CLIENT_SECRET: testing-api-user-secret
+      API_UNASSIGNED_CLIENT_SECRET: testing-api-unassigned-secret
+      RESOURCE_CLIENT_SECRET: testing-resource-secret
+      PROCESSOR_CLIENT_SECRET: testing-processor-secret
+      APP_ADMIN_PASSWORD: testing-human-admin-password
+      APP_USER_PASSWORD: testing-human-user-password
+
   resource-db:
     image: postgres:17-alpine
     environment: { POSTGRES_DB: resources, POSTGRES_USER: resources, POSTGRES_PASSWORD: resources }
@@ -70,6 +85,10 @@ services:
   resource-service:
     build: ./resource-service
     environment:
+      JWT_ISSUER_URI: http://keycloak:8080/realms/microservices
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/certs
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/token
+      OAUTH_CLIENT_SECRET: testing-resource-secret
       <<: *storage-locations
       RESOURCE_DB_URL: jdbc:postgresql://resource-db:5432/resources
       RESOURCE_DB_USER: resources
@@ -88,6 +107,7 @@ services:
       retries: 40
       start_period: 30s
     depends_on:
+      keycloak: { condition: service_healthy }
       resource-db: { condition: service_healthy }
       localstack: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
@@ -96,6 +116,8 @@ services:
   storage-service:
     build: ./storage-service
     environment:
+      JWT_ISSUER_URI: http://keycloak:8080/realms/microservices
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/certs
       <<: *storage-locations
       STORAGE_DB_URL: jdbc:postgresql://storage-db:5432/storages
       STORAGE_DB_USER: storages
@@ -110,12 +132,15 @@ services:
       retries: 40
       start_period: 30s
     depends_on:
+      keycloak: { condition: service_healthy }
       storage-db: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
 
   song-service:
     build: ./song-service
     environment:
+      JWT_ISSUER_URI: http://keycloak:8080/realms/microservices
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/certs
       SONG_DB_URL: jdbc:postgresql://song-db:5432/songs
       SONG_DB_USER: songs
       SONG_DB_PASSWORD: songs
@@ -129,11 +154,16 @@ services:
       retries: 40
       start_period: 30s
     depends_on:
+      keycloak: { condition: service_healthy }
       song-db: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
   resource-processor:
     build: ./resource-processor
     environment:
+      JWT_ISSUER_URI: http://keycloak:8080/realms/microservices
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/certs
+      OAUTH_TOKEN_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/token
+      OAUTH_CLIENT_SECRET: testing-processor-secret
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: resources
       RABBITMQ_PASSWORD: resources
@@ -147,6 +177,7 @@ services:
       retries: 40
       start_period: 30s
     depends_on:
+      keycloak: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
       resource-service: { condition: service_healthy }
@@ -155,6 +186,8 @@ services:
     build: ./api-gateway
     ports: [ "127.0.0.1::8082" ]
     environment:
+      JWT_ISSUER_URI: http://keycloak:8080/realms/microservices
+      JWT_JWK_SET_URI: http://keycloak:8080/realms/microservices/protocol/openid-connect/certs
       EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
       EUREKA_PREFER_IP_ADDRESS: "true"
     healthcheck:
@@ -164,7 +197,11 @@ services:
       retries: 40
       start_period: 30s
     depends_on:
+      keycloak: { condition: service_healthy }
       eureka-server: { condition: service_healthy }
       resource-service: { condition: service_healthy }
       song-service: { condition: service_healthy }
       resource-processor: { condition: service_healthy }
+
+volumes:
+  keycloak-data:

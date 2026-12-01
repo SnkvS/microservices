@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = {"eureka.client.enabled=false", "spring.cloud.loadbalancer.cache.enabled=false",
                 "song.service.url=http://song-service", "communication.http.initial-delay=1", "communication.http.max-delay=2"})
+@org.springframework.context.annotation.Import(com.example.resource.support.TestServiceAuthentication.class)
 class SongClientDiscoveryTest {
 
     private static final List<String> firstRequests = new CopyOnWriteArrayList<>();

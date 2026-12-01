@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.*;
 
 class TraceHttpClientTest {
     @Test void forwardsTheRequestContextThroughTheRealClientBuilder() {
-        var builder = new ProcessorClientConfiguration().processorRestClientBuilder(100,100);
+        var builder = new ProcessorClientConfiguration().processorRestClientBuilder(100,100,(request,body,next) -> next.execute(request,body));
         var server = MockRestServiceServer.bindTo(builder).build();
         server.expect(requestTo("http://example.test/check")).andExpect(header("X-Trace-ID", "http-42"))
                 .andRespond(withSuccess("ok",MediaType.TEXT_PLAIN));

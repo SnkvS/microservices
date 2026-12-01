@@ -1,5 +1,8 @@
 # Module 5 service discovery verification
 
+On the Module 8 branch, business API requests require a Bearer access token. See [Module 8 authentication instructions](module-8-verification.md) for client-credentials commands and human PKCE login. The automated verifier below obtains its own ADMIN token.
+
+
 Run from the repository root with PowerShell 7 and Docker Desktop:
 
 ```powershell
@@ -47,7 +50,7 @@ arguments only to its owned Java processes; no system Java settings are changed.
 The Processor consumes discovery without registering a business API. Config
 Server is optional in the assignment and is outside this implementation.
 
-## Execution results — 12 November 2026
+## Execution results â€” 12 November 2026
 
 | Verification | Result | Evidence |
 | --- | --- | --- |

@@ -16,7 +16,8 @@ import java.util.Optional;
 import static org.mockito.Mockito.when;
 
 @WebMvcTest(controllers = SongController.class, properties = "eureka.client.enabled=false")
-@Import({SongService.class, SongJsonConfiguration.class})
+@Import({SongService.class, SongJsonConfiguration.class, com.example.song.security.SecurityConfiguration.class})
+@org.springframework.security.test.context.support.WithMockUser(roles = "ADMIN")
 public abstract class HttpContractBase {
     @Autowired MockMvc mvc;
     @MockitoBean SongRepository repository;

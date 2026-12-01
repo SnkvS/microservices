@@ -27,12 +27,19 @@ import static org.springframework.web.reactive.function.server.RequestPredicates
 @SpringBootTest(classes = {ApiGatewayApplication.class, GatewayErrorHandlingTest.Failures.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "eureka.client.enabled=false")
+@org.springframework.context.annotation.Import(com.example.gateway.security.GatewayTestAuthentication.class)
 class GatewayErrorHandlingTest {
     private static HttpServer slowService;
     private static final ExecutorService executor = Executors.newCachedThreadPool();
 
     @Autowired
     private WebTestClient client;
+
+    @org.junit.jupiter.api.BeforeEach
+    void authenticateTransportChecks() {
+        client=client.mutate().defaultHeader("Authorization","Bearer test-admin-token").build();
+    }
+
 
     @DynamicPropertySource
     static void services(DynamicPropertyRegistry properties) throws IOException {

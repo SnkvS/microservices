@@ -67,7 +67,8 @@ public class StorageCatalogClient {
         return List.copyOf(definitions);
     }
     public static boolean isOutage(Throwable failure) {
-        if (failure instanceof ResourceAccessException) return true;
+        if (com.example.resource.security.ServiceAuthenticationConfiguration.isTransientProviderFailure(failure)
+                || failure instanceof ResourceAccessException) return true;
         if (failure instanceof RestClientResponseException response)
             return response.getStatusCode().is5xxServerError() || response.getStatusCode().value()==408
                     || response.getStatusCode().value()==429;
