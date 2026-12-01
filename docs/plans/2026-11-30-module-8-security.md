@@ -45,4 +45,4 @@ Implement inline with failing regressions first and one independent final review
 **Files:** README.md, docs/module-8-verification.md, docs/testing-strategy.md; ignored output/module-8/* and output/pdf/module-8-security-report.pdf.
 - [x] Document token acquisition (client credentials and human PKCE), roles, local credentials, startup, test commands, provider addressing, retention and exact verification evidence.
 - [x] Create PDF from actual final counts/logs, render every page and verify layout/text; keep artifacts out of code commits unless requested.
-- [ ] Commit/push only task changes, create and attach PR against feature/module-7-monitoring; verify PR #7 open/unmerged and unchanged.
+- [x] Commit/push only task changes, create and attach PR against feature/module-7-monitoring; verify PR #7 open/unmerged and unchanged.
